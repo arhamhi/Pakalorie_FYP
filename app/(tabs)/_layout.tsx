@@ -150,6 +150,12 @@ export default function TabsLayout() {
       />
       {/* Hidden screens - accessible via navigation but not shown in tab bar */}
       <Tabs.Screen
+        name="activity"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
         name="water"
         options={{
           href: null,

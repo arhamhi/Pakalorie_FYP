@@ -247,3 +247,16 @@ Details and honest limits: `docs/P2_MID.md`. Not committed yet. Verified: `npx t
 - Fix (2026-11-11): `AuthContext.ensureProfileDocument` now reloads the profile after seeding it. Root cause of "Home shows 2000 kcal / no name / default macros" after sign-up: the auth listener fetched the profile before the doc existed (profile = null), and `updateProfile`'s optimistic update is a no-op on a null profile. Not re-tested on a device yet.
 - Known, not fixed: Ustad chat and Create Custom Meal call Gemini from the app and need `EXPO_PUBLIC_GEMINI_API_KEY` (no backend chat endpoint exists). Back arrow overlaps the title on the photo-explainer onboarding screen.
 - 2026-11-11 iOS-simulator test of the P2 Mid build (friend): sign-up fix, activity log, scan+log, Macro Split all PASS; Live scan only partly testable (no camera); carry-over untested. Follow-ups applied: Live overlay shows the top guess as "Maybe: ..." under 35% (YOLO gave 10% on a correct haleem photo); back arrow no longer overlaps content on the photo-explainer and height/weight onboarding screens (paddingTop 108; other onboarding screens use the same absolute arrow, check if they collide); carry-over comment now matches the /3 math. Details in docs/P2_MID.md.
+
+## 2026-12-10 (Claude, with Hussnain) — Health Data Sync built (P2 Final), NOT yet tested on a phone
+
+- Android Health Connect, read-only: steps, active calories, workouts, weight. `src/lib/health.ts`, `src/hooks/useHealthSync.ts`.
+- UI: `app/(tabs)/activity.tsx`, `src/components/health/`, Home card `src/components/home/ActivityCard.tsx`.
+- Budget: synced calories replace manual activity logs for the same day (`mergeBurned` in `compensation.ts`). If no active calories are recorded, they are estimated from steps and labelled as such.
+- Synced weight is written to `weight_logs/health_{date}`.
+- Needs a custom build: `npx eas-cli build --profile development --platform android`, install the APK, then `npx expo start --dev-client`. For Expo Go use `npx expo start --go` (health UI hides itself there).
+- `.easignore` leaves out the stale committed `android/` folder so EAS regenerates it from `app.json`.
+- Verified: tsc clean, Android bundle exports, manifest has the health permissions and minSdk 26, three screens viewed in web preview with sample data. NOT verified: native build, permission flow, real Health Connect reads.
+- Uncommitted. Next owner: Hussnain (run the build, test on an Android phone).
+- 2026-12-10: EAS development build SUCCEEDED (build d7794157, Expo account milocplusplus, project linked in app.json). Phone install and Health Connect test still pending.
+

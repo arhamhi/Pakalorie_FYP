@@ -194,6 +194,21 @@ export async function getWeightLogsInRange(
   return snap.docs.map((d) => ({ ...(d.data() as Omit<WeightLog, 'id'>), id: d.id }));
 }
 
+/** Weight read from Health Connect. One doc per day with a fixed id, so
+ * re-syncing updates the same row instead of adding duplicates. */
+export async function saveSyncedWeight(
+  uid: string,
+  day: string,
+  weightKg: number,
+  loggedAt: string,
+): Promise<void> {
+  await setDoc(
+    doc(firestore, 'users', uid, 'weight_logs', `health_${day}`),
+    { user_id: uid, weight_kg: weightKg, logged_at: loggedAt, created_at: loggedAt },
+    { merge: true },
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Favorites
 // ─────────────────────────────────────────────────────────────────────────────
