@@ -156,6 +156,12 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="chat-history"
+        options={{
+          href: null,
+        }}
+      />
+      <Tabs.Screen
         name="water"
         options={{
           href: null,

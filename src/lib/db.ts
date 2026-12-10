@@ -251,6 +251,28 @@ export async function getLatestChatSession(uid: string): Promise<ChatSession | n
   return session;
 }
 
+/** Unexpired sessions that have at least one message, newest first (for the
+ * Past chats screen). Expiry and emptiness are checked here, so no index. */
+export async function listChatSessions(uid: string, max = 30): Promise<ChatSession[]> {
+  const snap = await getDocs(
+    query(userCollection(uid, 'chat_sessions'), orderBy('created_at', 'desc'), queryLimit(max)),
+  );
+  const now = Date.now();
+  return snap.docs
+    .map((d) => ({ ...(d.data() as Omit<ChatSession, 'id'>), id: d.id }))
+    .filter((s) => (!s.expires_at || new Date(s.expires_at).getTime() >= now))
+    .filter((s) => Array.isArray(s.messages) && s.messages.length > 0);
+}
+
+/** One session by id, or null if it is gone or expired. */
+export async function getChatSession(uid: string, sessionId: string): Promise<ChatSession | null> {
+  const d = await getDoc(doc(firestore, 'users', uid, 'chat_sessions', sessionId));
+  if (!d.exists()) return null;
+  const session = { ...(d.data() as Omit<ChatSession, 'id'>), id: d.id };
+  if (session.expires_at && new Date(session.expires_at).getTime() < Date.now()) return null;
+  return session;
+}
+
 export async function createChatSession(uid: string): Promise<ChatSession> {
   const created_at = new Date().toISOString();
   const expires_at = new Date(Date.now() + CHAT_SESSION_TTL_MS).toISOString();

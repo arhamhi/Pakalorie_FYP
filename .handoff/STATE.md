@@ -260,3 +260,13 @@ Details and honest limits: `docs/P2_MID.md`. Not committed yet. Verified: `npx t
 - Uncommitted. Next owner: Hussnain (run the build, test on an Android phone).
 - 2026-12-10: EAS development build SUCCEEDED (build d7794157, Expo account milocplusplus, project linked in app.json). Phone install and Health Connect test still pending.
 
+## 2026-12-10 (Claude, with Hussnain) — AI Chat Coach (Ustad) finished (P2 Final), NOT yet tested on a phone
+
+- Chat screen redesigned (`app/(tabs)/chat.tsx`, pieces in `src/components/chat/ChatParts.tsx`): Geist/Instrument Serif, Phosphor icons, glowing cards like the Activity screen, a "today" strip (kcal left, protein, water, steps), animated typing dots, follow-up suggestion chips after each reply, time labels.
+- Ustad now sees the user's real day: `src/hooks/useCoachContext.ts` computes kcal left with the same `computeCompensation` inputs and query keys as Home (so the numbers match and refresh when a meal is logged), plus today's meal names, steps, burned kcal and workouts (Health Connect, else manual activity logs).
+- Errors: `chatWithUstad` (`src/lib/ai.ts`) now throws; the screen shows "Couldn't reach Ustad. Retry" and the error is never saved into the history.
+- Past chats: `app/(tabs)/chat-history.tsx` (hidden tab) lists unexpired, non-empty sessions (`listChatSessions`/`getChatSession` in `src/lib/db.ts`); tapping one reopens it in the chat via `?session=`. Messages now store an `at` timestamp (older ones lack it).
+- Backend (`backend/app/schemas/ai.py`, `backend/app/services/coach.py`): new optional context fields (meals, steps, burned, workouts, target) and prompt rules (answer from context, never invent, cannot log food, stay on topic). Tests 27 passed / 3 skipped. **NOT deployed** — Arham must redeploy (TO_CODEX.md). Until then the app also sends the same facts as a hidden `[Today: ...]` line in front of each message (`todayNote`), so it works on the live server today.
+- Evaluation: `node scripts/coach-eval.mjs` → `backend/docs/COACH_EVAL.md`: 14/15 on the live server, avg ~3 s. The failure is off-topic (it wrote Python code); the new prompt rule fixes it after the redeploy.
+- Verified: `npx tsc --noEmit` clean; backend tests pass; screens viewed in a web build with sample data (temporary preview route, deleted). NOT verified: the real chat against Firestore on a phone (send, retry with Wi-Fi off, new chat, Past chats reopen), keyboard behaviour, Health Connect steps in the strip.
+- Not done: Home still computes the same budget inline (same functions as `useCoachContext`, could share the hook later). Uncommitted. Next owner: Hussnain (phone test), Arham (backend redeploy, then re-run the eval).

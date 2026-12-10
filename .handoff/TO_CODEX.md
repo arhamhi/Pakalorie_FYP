@@ -5,6 +5,18 @@ Read `STATE.md` first. After each session, update `STATE.md`, append to `DECISIO
 
 ---
 
+## 2026-12-10 (Claude, with Hussnain) — Ustad coach: please redeploy the backend (Arham)
+
+The AI Chat Coach (P2 Final) changed in `backend/` and needs a redeploy of https://pakalorie-api.theredolanse.com (we have no access). No new env vars, no migration, no new dependencies.
+
+- `app/schemas/ai.py` `CoachContext`: new optional fields `target_calories`, `meals` (list of strings), `steps`, `burned_calories`, `workouts` (list of strings). Older app builds simply do not send them.
+- `app/services/coach.py`: the context block lists meals, steps, burned kcal and workouts; the system prompt now says: answer "what did I eat" from the context and never invent meals or numbers; treat a leading `[Today: ...]` note as app data; never claim to log food (point to Scan/Search); stay on food and fitness topics.
+- Tests: `tests/test_ai_routes.py` has 2 new tests; the full suite passes locally (27 passed, 3 skipped).
+
+**Why it matters:** the live server answered an off-topic request (wrote Python code) in `backend/docs/COACH_EVAL.md` (14/15). The new prompt rule fixes that case. After the redeploy, run `node scripts/coach-eval.mjs` from the repo root; it should report 15/15 and rewrite that file.
+
+---
+
 ## 2026-07-02 (Claude) — Backend findings from the full audit (priority order)
 
 A full audit of the app (auth, scan pipeline, all tabs) landed these backend items. None block the demo; 1–2 matter for the report's security posture.

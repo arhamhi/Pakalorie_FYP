@@ -35,6 +35,45 @@ def test_chat_sends_alternating_history(monkeypatch) -> None:
     assert "Ayesha" in seen["system"] and "600 kcal" in seen["system"]
 
 
+def test_chat_context_includes_meals_and_activity(monkeypatch) -> None:
+    seen = {}
+
+    async def fake_generate_text(self, system, messages, *, max_output_tokens=1024):
+        seen["system"] = system
+        return "Karahi aur paratha, 1050 kcal."
+
+    monkeypatch.setattr("app.services.claude.ClaudeClient.generate_text", fake_generate_text)
+    response = client.post(
+        "/ai/chat",
+        json={
+            "message": "aaj kya khaya?",
+            "context": {
+                "remaining_calories": 1450,
+                "target_calories": 2500,
+                "meals": ["Aloo Paratha (breakfast, 320 kcal)", "Chicken Karahi (lunch, 450 kcal)"],
+                "steps": 5200,
+                "burned_calories": 210,
+                "workouts": ["Gym, 45 min"],
+            },
+        },
+    )
+    assert response.status_code == 200
+    system = seen["system"]
+    assert "Chicken Karahi (lunch, 450 kcal)" in system
+    assert "Steps today: 5200" in system
+    assert "210 kcal" in system and "2500 kcal" in system
+    assert "Gym, 45 min" in system
+
+
+def test_chat_context_says_when_nothing_logged(monkeypatch) -> None:
+    from app.schemas.ai import CoachContext
+    from app.services.coach import _context_block
+
+    block = _context_block(CoachContext())
+    assert "Meals logged today: none yet" in block
+    assert "Steps today" not in block
+
+
 def test_clean_history_merges_same_role() -> None:
     turns = [ChatTurn(role="user", text="a"), ChatTurn(role="user", text="b")]
     assert _clean_history(turns) == [{"role": "user", "content": "a\n\nb"}]
