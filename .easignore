@@ -1,0 +1,27 @@
+# Files left out of EAS cloud builds. This file replaces .gitignore for EAS.
+
+# The committed android/ folder is a stale prebuild. Leaving it out makes EAS
+# regenerate it from app.json, which is what adds Health Connect.
+/android/
+/ios/
+
+node_modules/
+.expo/
+dist/
+dist-gh/
+build/
+*.log
+.env
+.env.local
+.env.*.local
+.tmp/
+.handoff/
+
+# Not part of the mobile app
+backend/
+ml/
+docs/
+stitch_pakalorie_fyp/
+
+google-services.json
+GoogleService-Info.plist

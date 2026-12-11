@@ -247,3 +247,26 @@ Details and honest limits: `docs/P2_MID.md`. Not committed yet. Verified: `npx t
 - Fix (2026-11-11): `AuthContext.ensureProfileDocument` now reloads the profile after seeding it. Root cause of "Home shows 2000 kcal / no name / default macros" after sign-up: the auth listener fetched the profile before the doc existed (profile = null), and `updateProfile`'s optimistic update is a no-op on a null profile. Not re-tested on a device yet.
 - Known, not fixed: Ustad chat and Create Custom Meal call Gemini from the app and need `EXPO_PUBLIC_GEMINI_API_KEY` (no backend chat endpoint exists). Back arrow overlaps the title on the photo-explainer onboarding screen.
 - 2026-11-11 iOS-simulator test of the P2 Mid build (friend): sign-up fix, activity log, scan+log, Macro Split all PASS; Live scan only partly testable (no camera); carry-over untested. Follow-ups applied: Live overlay shows the top guess as "Maybe: ..." under 35% (YOLO gave 10% on a correct haleem photo); back arrow no longer overlaps content on the photo-explainer and height/weight onboarding screens (paddingTop 108; other onboarding screens use the same absolute arrow, check if they collide); carry-over comment now matches the /3 math. Details in docs/P2_MID.md.
+
+## 2026-12-10 (Claude, with Hussnain) — Health Data Sync built (P2 Final), NOT yet tested on a phone
+
+- Android Health Connect, read-only: steps, active calories, workouts, weight. `src/lib/health.ts`, `src/hooks/useHealthSync.ts`.
+- UI: `app/(tabs)/activity.tsx`, `src/components/health/`, Home card `src/components/home/ActivityCard.tsx`.
+- Budget: synced calories replace manual activity logs for the same day (`mergeBurned` in `compensation.ts`). If no active calories are recorded, they are estimated from steps and labelled as such.
+- Synced weight is written to `weight_logs/health_{date}`.
+- Needs a custom build: `npx eas-cli build --profile development --platform android`, install the APK, then `npx expo start --dev-client`. For Expo Go use `npx expo start --go` (health UI hides itself there).
+- `.easignore` leaves out the stale committed `android/` folder so EAS regenerates it from `app.json`.
+- Verified: tsc clean, Android bundle exports, manifest has the health permissions and minSdk 26, three screens viewed in web preview with sample data. NOT verified: native build, permission flow, real Health Connect reads.
+- Uncommitted. Next owner: Hussnain (run the build, test on an Android phone).
+- 2026-12-10: EAS development build SUCCEEDED (build d7794157, Expo account milocplusplus, project linked in app.json). Phone install and Health Connect test still pending.
+
+## 2026-12-10 (Claude, with Hussnain) — AI Chat Coach (Ustad) finished (P2 Final), NOT yet tested on a phone
+
+- Chat screen redesigned (`app/(tabs)/chat.tsx`, pieces in `src/components/chat/ChatParts.tsx`): Geist/Instrument Serif, Phosphor icons, glowing cards like the Activity screen, a "today" strip (kcal left, protein, water, steps), animated typing dots, follow-up suggestion chips after each reply, time labels.
+- Ustad now sees the user's real day: `src/hooks/useCoachContext.ts` computes kcal left with the same `computeCompensation` inputs and query keys as Home (so the numbers match and refresh when a meal is logged), plus today's meal names, steps, burned kcal and workouts (Health Connect, else manual activity logs).
+- Errors: `chatWithUstad` (`src/lib/ai.ts`) now throws; the screen shows "Couldn't reach Ustad. Retry" and the error is never saved into the history.
+- Past chats: `app/(tabs)/chat-history.tsx` (hidden tab) lists unexpired, non-empty sessions (`listChatSessions`/`getChatSession` in `src/lib/db.ts`); tapping one reopens it in the chat via `?session=`. Messages now store an `at` timestamp (older ones lack it).
+- Backend (`backend/app/schemas/ai.py`, `backend/app/services/coach.py`): new optional context fields (meals, steps, burned, workouts, target) and prompt rules (answer from context, never invent, cannot log food, stay on topic). Tests 27 passed / 3 skipped. **NOT deployed** — Arham must redeploy (TO_CODEX.md). Until then the app also sends the same facts as a hidden `[Today: ...]` line in front of each message (`todayNote`), so it works on the live server today.
+- Evaluation: `node scripts/coach-eval.mjs` → `backend/docs/COACH_EVAL.md`: 14/15 on the live server, avg ~3 s. The failure is off-topic (it wrote Python code); the new prompt rule fixes it after the redeploy.
+- Verified: `npx tsc --noEmit` clean; backend tests pass; screens viewed in a web build with sample data (temporary preview route, deleted). NOT verified: the real chat against Firestore on a phone (send, retry with Wi-Fi off, new chat, Past chats reopen), keyboard behaviour, Health Connect steps in the strip.
+- Not done: Home still computes the same budget inline (same functions as `useCoachContext`, could share the hook later). Uncommitted. Next owner: Hussnain (phone test), Arham (backend redeploy, then re-run the eval).

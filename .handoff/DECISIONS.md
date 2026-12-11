@@ -299,3 +299,11 @@ Format: `## YYYY-MM-DD — <decision title>` then the decision, the rationale, a
 - **Class names extracted from `best.onnx` metadata, not `best.pt` via ultralytics.** The spec said load `YOLO('best.pt').names`, but unpickling a YOLO `.pt` requires the full torch+ultralytics stack (~2 GB) for a one-time dict read. Ultralytics writes the same `names` map into the ONNX export metadata, and the metadata order is the `output0` logit order, so reading it from the exact file the server loads (`ml/scripts/extract_class_names.py`) is both lighter and *more* guaranteed to be index-aligned. Count cross-checked (217) against `ml/reports/per_class_recall.csv`.
 - **`best.onnx` already softmaxes.** Its output is a probability vector (sums to 1), so the service uses it directly; re-softmaxing flattened it to near-uniform. A guard re-softmaxes only if a future export emits raw logits. Empirically: `test_food.webp` → Haleem @ 0.57 (vs Gemini @ 0.98) — the intended "our model is real but less accurate" demo story.
 - **Deploy:** artifacts are git-committed (unlike MiDaS, downloaded on-box), so deploy is `git pull` + copy into the host-mounted `backend/models/yolo/` + rebuild. No `.env` change.
+
+## 2026-12-10 — Health sync is Android Health Connect via a custom dev build
+
+**Decision:** Health Data Sync uses `react-native-health-connect` (read-only) in an EAS development build. Synced calories replace, not add to, manual activity logs for the same day.
+
+**Why:** Free (an iPhone device build needs a paid Apple developer account), and real health data cannot be read from Expo Go. Replacing avoids counting one workout twice.
+
+**Rejected:** Expo Go step counter only (not real health sync); Apple HealthKit (cost).

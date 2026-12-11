@@ -17,6 +17,13 @@ class CoachContext(BaseModel):
     goal: str | None = Field(default=None, max_length=40)
     water_count: int | None = None
     local_time: str | None = Field(default=None, max_length=20)
+    # Added for the P2 Final coach: what the user actually did today.
+    target_calories: float | None = None
+    # One entry per logged meal, e.g. "Chicken Karahi (lunch, 450 kcal)".
+    meals: list[str] = Field(default_factory=list, max_length=20)
+    steps: int | None = None
+    burned_calories: float | None = None
+    workouts: list[str] = Field(default_factory=list, max_length=10)  # "Gym, 45 min"
 
 
 class ChatRequest(BaseModel):

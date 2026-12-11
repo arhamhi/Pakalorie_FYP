@@ -16,7 +16,8 @@
  * is fully repaid after 3 days. With only one logged day the adjustment is
  * therefore gentler (one third), by design.
  *
- * Burned calories are manual estimates (MET x weight x time), not measured.
+ * Burned calories come from Health Connect on days it has data, otherwise from
+ * manual logs (MET x weight x time). See `mergeBurned`.
  */
 
 export const COMPENSATION_DAYS = 3;
@@ -60,6 +61,19 @@ export function estimateBurn(key: ActivityKey, minutes: number, weightKg?: numbe
   return Math.round(met * (weightKg && weightKg > 0 ? weightKg : 70) * (minutes / 60));
 }
 
+/** Synced calories REPLACE manual logs for the same day (adding them would count
+ * one walk twice). Days without synced data keep the manual total. */
+export function mergeBurned(
+  manual: Record<string, number>,
+  synced: { date: string; kcal: number }[],
+): Record<string, number> {
+  const out = { ...manual };
+  synced.forEach((d) => {
+    if (d.kcal > 0) out[d.date] = d.kcal;
+  });
+  return out;
+}
+
 /** `previous` = the days before today, any order. Today's burn is `burnedToday`. */
 export function computeCompensation(
   base: number,
@@ -87,13 +101,15 @@ export function computeCompensation(
 }
 
 /** One-line honest explanation for the UI. */
-export function explainCompensation(c: Compensation): string {
+export function explainCompensation(c: Compensation, synced = false): string {
   const parts: string[] = [];
   if (c.carryOver !== 0) {
     parts.push(
       `${c.carryOver > 0 ? '+' : ''}${c.carryOver} kcal carried over from your last ${c.daysUsed} logged day${c.daysUsed === 1 ? '' : 's'}${c.capped ? ' (capped at 15%)' : ''}${c.floored ? `, held at the ${MIN_TARGET_KCAL} kcal safe minimum` : ''}`,
     );
   }
-  if (c.burnedToday > 0) parts.push(`+${c.burnedToday} kcal from logged activity`);
+  if (c.burnedToday > 0) {
+    parts.push(`+${c.burnedToday} kcal ${synced ? 'burned (synced)' : 'from logged activity'}`);
+  }
   return parts.length ? `${c.base} base ${parts.join(', ')}.` : '';
 }

@@ -8,7 +8,6 @@ import { ApiError, fetchWithTimeout, inferMimeType, unwrapEnvelope } from './api
 
 const AI_TIMEOUT_MS = 30_000;
 const VISION_TIMEOUT_MS = 45_000;
-const CHAT_ERROR_REPLY = 'Acha, kuch technical issue hai. Thori der baad try karo.';
 const FALLBACK_ADVICE = 'Lage raho, consistency is key!';
 
 export interface FoodIdentificationResult {
@@ -98,43 +97,71 @@ export async function identifyFood(imageUri: string): Promise<FoodIdentification
   return fromWire(await unwrapEnvelope<NutritionEstimateWire>(response, '/ai/identify'));
 }
 
-/** Ustad's reply as 1-3 short chat bubbles, in order. */
+export interface CoachContext {
+  userName?: string;
+  remainingCalories?: number;
+  targetCalories?: number;
+  todaysMacros?: { protein: number; carbs: number; fat: number };
+  goal?: string;
+  waterCount?: number;
+  /** "Chicken Karahi (lunch, 450 kcal)", one per logged meal today. */
+  meals?: string[];
+  steps?: number;
+  burnedCalories?: number;
+  /** "Gym, 45 min" */
+  workouts?: string[];
+}
+
+/** The same facts as one short line. Sent in front of the user's message so the
+ * coach knows them even on a server that predates the meals/steps/workouts
+ * fields (pydantic drops unknown fields). The chat screen never shows it and it
+ * is never stored in the history. Remove once the server has the new fields
+ * everywhere. */
+export function todayNote(c: CoachContext): string {
+  // `meals` is undefined until today's logs have loaded: say nothing rather
+  // than claim "none logged".
+  const parts: string[] = [];
+  if (c.meals) parts.push(`meals: ${c.meals.length ? c.meals.join('; ') : 'none logged yet'}`);
+  if (c.targetCalories != null) parts.push(`target ${Math.round(c.targetCalories)} kcal`);
+  if (c.steps != null) parts.push(`${c.steps} steps`);
+  if (c.burnedCalories) parts.push(`${Math.round(c.burnedCalories)} kcal burned`);
+  if (c.workouts?.length) parts.push(`workouts: ${c.workouts.join('; ')}`);
+  return `[Today: ${parts.join(', ')}]`;
+}
+
+/** Ustad's reply as 1-3 short chat bubbles, in order. Throws when the server
+ * cannot be reached, so the chat screen can offer a retry. */
 export async function chatWithUstad(
   message: string,
-  context: {
-    userName?: string;
-    remainingCalories?: number;
-    todaysMacros?: { protein: number; carbs: number; fat: number };
-    goal?: string;
-    waterCount?: number;
-  },
+  context: CoachContext,
   history: ChatMessage[] = [],
 ): Promise<string[]> {
-  try {
-    const data = await postJson<{ replies?: string[]; reply: string }>('/ai/chat', {
-      message,
-      context: {
-        user_name: context.userName,
-        remaining_calories: context.remainingCalories,
-        protein: context.todaysMacros?.protein,
-        carbs: context.todaysMacros?.carbs,
-        fat: context.todaysMacros?.fat,
-        goal: context.goal,
-        water_count: context.waterCount,
-        local_time: new Date().toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' }),
-      },
-      // Last 20 turns are plenty for context and keep the request small.
-      history: history.slice(-20).map((turn) => ({
-        role: turn.role === 'model' ? 'assistant' : 'user',
-        text: turn.parts.map((p) => p.text).join('').slice(0, 4000),
-      })),
-    });
-    const replies = (data.replies ?? [data.reply]).map((r) => r?.trim()).filter(Boolean);
-    return replies.length ? replies : [CHAT_ERROR_REPLY];
-  } catch (error) {
-    console.error('Chat error:', error);
-    return [CHAT_ERROR_REPLY];
-  }
+  const data = await postJson<{ replies?: string[]; reply: string }>('/ai/chat', {
+    message: `${todayNote(context)}\n${message}`.slice(0, 2000),
+    context: {
+      user_name: context.userName,
+      remaining_calories: context.remainingCalories,
+      target_calories: context.targetCalories,
+      protein: context.todaysMacros?.protein,
+      carbs: context.todaysMacros?.carbs,
+      fat: context.todaysMacros?.fat,
+      goal: context.goal,
+      water_count: context.waterCount,
+      meals: context.meals?.slice(0, 20),
+      steps: context.steps,
+      burned_calories: context.burnedCalories,
+      workouts: context.workouts?.slice(0, 10),
+      local_time: new Date().toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' }),
+    },
+    // Last 20 turns are plenty for context and keep the request small.
+    history: history.slice(-20).map((turn) => ({
+      role: turn.role === 'model' ? 'assistant' : 'user',
+      text: turn.parts.map((p) => p.text).join('').slice(0, 4000),
+    })),
+  });
+  const replies = (data.replies ?? [data.reply]).map((r) => r?.trim()).filter(Boolean);
+  if (!replies.length) throw new ApiError('Ustad sent an empty reply', 502);
+  return replies;
 }
 
 export async function generateMealFromDescription(

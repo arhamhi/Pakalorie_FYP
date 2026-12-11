@@ -8,18 +8,20 @@ import { ACTIVITIES, type ActivityKey, type Compensation, explainCompensation } 
 interface Props {
   comp: Compensation;
   onAddActivity: (key: ActivityKey, minutes: number) => Promise<void> | void;
+  /** Today's burn comes from Health Connect, so manual logging is hidden. */
+  synced?: boolean;
 }
 
 /** Shows the adjusted daily target with an honest one-line "why", plus a small
  * inline form to log activity (manual estimate, not measured). */
-export function BudgetCard({ comp, onAddActivity }: Props) {
+export function BudgetCard({ comp, onAddActivity, synced = false }: Props) {
   const { colors, accent } = useTheme();
   const [open, setOpen] = useState(false);
   const [key, setKey] = useState<ActivityKey>('walking');
   const [minutes, setMinutes] = useState('30');
   const [busy, setBusy] = useState(false);
 
-  const why = explainCompensation(comp);
+  const why = explainCompensation(comp, synced);
   const mins = parseInt(minutes, 10);
   const valid = Number.isFinite(mins) && mins > 0 && mins <= 600;
 
@@ -43,16 +45,18 @@ export function BudgetCard({ comp, onAddActivity }: Props) {
             {comp.target} kcal
           </Text>
         </View>
-        <TouchableOpacity
-          onPress={() => setOpen((v) => !v)}
-          accessibilityRole="button"
-          accessibilityLabel="Log activity"
-          style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: accent }}
-        >
-          <Text style={{ fontFamily: FontFamily.geistSemiBold, color: '#fff', fontSize: 14 }}>
-            {open ? 'Close' : 'Log activity'}
-          </Text>
-        </TouchableOpacity>
+        {!synced && (
+          <TouchableOpacity
+            onPress={() => setOpen((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel="Log activity"
+            style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: accent }}
+          >
+            <Text style={{ fontFamily: FontFamily.geistSemiBold, color: '#fff', fontSize: 14 }}>
+              {open ? 'Close' : 'Log activity'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {why ? (
@@ -67,7 +71,7 @@ export function BudgetCard({ comp, onAddActivity }: Props) {
         Estimates only, not medical advice.
       </Text>
 
-      {open && (
+      {open && !synced && (
         <View style={{ marginTop: 14 }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {ACTIVITIES.map((a) => {

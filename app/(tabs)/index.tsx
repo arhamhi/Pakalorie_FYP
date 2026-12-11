@@ -27,7 +27,9 @@ import { useAuth } from '../../src/contexts/AuthContext';
 import { useLanguage } from '../../src/contexts/LanguageContext';
 import { addActivityLog, changeHydration, getActivityInRange, getFoodLogsInRange, getHydration } from '../../src/lib/db';
 import { BudgetCard } from '../../src/components/home/BudgetCard';
-import { computeCompensation, estimateBurn, type ActivityKey } from '../../src/lib/compensation';
+import { computeCompensation, estimateBurn, mergeBurned, type ActivityKey } from '../../src/lib/compensation';
+import { ActivityCard } from '../../src/components/home/ActivityCard';
+import { useHealthSync } from '../../src/hooks/useHealthSync';
 import { getUstadAdvice } from '../../src/lib/ai';
 import { Card, ProgressRing, MacroBar, FadeInView, AnimatedPressable } from '../../src/components/ui';
 import { calculateMacros } from '../../src/constants/nutrition';
@@ -129,10 +131,13 @@ export default function HomeScreen() {
     enabled: !!user,
   });
   const baseTarget = profile?.daily_target_kcal || 2000;
-  const burnedByDay = (activityLogs || []).reduce<Record<string, number>>((acc, a) => {
+  const manualBurned = (activityLogs || []).reduce<Record<string, number>>((acc, a) => {
     acc[a.log_date] = (acc[a.log_date] || 0) + a.kcal;
     return acc;
   }, {});
+  const health = useHealthSync();
+  const burnedByDay = mergeBurned(manualBurned, health.snapshot?.days ?? []);
+  const syncedToday = !!health.snapshot?.days.some((d) => d.date === today && d.kcal > 0);
   const comp = computeCompensation(
     baseTarget,
     trendCalories
@@ -293,7 +298,10 @@ export default function HomeScreen() {
             // React Query v5: isLoading is first-load only; manual refetch()
             // toggles isRefetching, so the pull spinner needs that.
             refreshing={isRefetching}
-            onRefresh={refetch}
+            onRefresh={() => {
+              refetch();
+              health.refresh();
+            }}
             tintColor={accent}
           />
         }
@@ -361,7 +369,12 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </View>
 
-        <BudgetCard comp={comp} onAddActivity={addActivity} />
+        <BudgetCard comp={comp} onAddActivity={addActivity} synced={syncedToday} />
+
+        {/* Hidden where Health Connect can't exist (Expo Go, iOS, web). */}
+        {health.status && health.status !== 'unsupported' && (
+          <ActivityCard snapshot={health.snapshot} onPress={() => router.push('/(tabs)/activity')} />
+        )}
 
         {/* Swipable Cards Carousel */}
         <FadeInView direction="up" delay={60}>

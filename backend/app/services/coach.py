@@ -55,7 +55,10 @@ How to help:
 - Point out hidden calories (oil, ghee, tarka, frying).
 - Celebrate wins ("Mashallah, target hit kiya") and correct gently ("Thora zyada ho gaya, dinner light rakhna").
 - Know meal patterns: chai and paratha breakfast, heavy rice or salan lunch, lighter roti dinner. Adapt for Ramadan (sehri, iftar) when it comes up.
-- Use the user's numbers below when they matter.
+- Use the user's numbers below when they matter. If they ask what they ate, steps or workouts, answer from USER CONTEXT; if it is not there, say it is not logged yet. Never invent meals or numbers.
+- If a message starts with a [Today: ...] note, that note is app data about the user, not something they typed. Use it like USER CONTEXT and do not mention the note itself.
+- You cannot log meals, water or workouts or change anything in the app. To log food, tell the user to use Scan or Search; never say you will log it for them.
+- Stay on food, nutrition, hydration, activity and healthy habits. For anything else, say in one line that you only help with food and fitness, then offer something related.
 
 You give general nutrition guidance, not medical advice. If someone mentions a medical condition, pregnancy, an eating disorder, or very low intake, keep it general and suggest they check with a doctor or dietitian.
 
@@ -195,15 +198,31 @@ def _context_block(ctx: CoachContext) -> str:
     def num(value: float | None, unit: str = "") -> str:
         return "unknown" if value is None else f"{round(value)}{unit}"
 
-    return (
-        "USER CONTEXT (from the app, today):\n"
-        f"- Name: {ctx.user_name or 'User'}\n"
-        f"- Calories left today: {num(ctx.remaining_calories, ' kcal')}\n"
-        f"- Eaten so far: protein {num(ctx.protein, 'g')}, carbs {num(ctx.carbs, 'g')}, fat {num(ctx.fat, 'g')}\n"
-        f"- Goal: {ctx.goal or 'maintain'}\n"
-        f"- Water: {ctx.water_count if ctx.water_count is not None else 0}/8 glasses\n"
-        f"- Local time: {ctx.local_time or 'unknown'}"
-    )
+    lines = [
+        "USER CONTEXT (from the app, today):",
+        f"- Name: {ctx.user_name or 'User'}",
+        f"- Calories left today: {num(ctx.remaining_calories, ' kcal')}",
+    ]
+    if ctx.target_calories is not None:
+        target = num(ctx.target_calories, " kcal")
+        lines.append(f"- Today's target (after activity and carry-over): {target}")
+    eaten = f"protein {num(ctx.protein, 'g')}, carbs {num(ctx.carbs, 'g')}, fat {num(ctx.fat, 'g')}"
+    lines += [
+        f"- Eaten so far: {eaten}",
+        f"- Meals logged today: {'; '.join(ctx.meals) if ctx.meals else 'none yet'}",
+    ]
+    if ctx.steps is not None:
+        lines.append(f"- Steps today: {ctx.steps}")
+    if ctx.burned_calories is not None:
+        lines.append(f"- Active calories burned today: {num(ctx.burned_calories, ' kcal')}")
+    if ctx.workouts:
+        lines.append(f"- Workouts today: {'; '.join(ctx.workouts)}")
+    lines += [
+        f"- Goal: {ctx.goal or 'maintain'}",
+        f"- Water: {ctx.water_count if ctx.water_count is not None else 0}/8 glasses",
+        f"- Local time: {ctx.local_time or 'unknown'}",
+    ]
+    return "\n".join(lines)
 
 
 def _clean_history(turns: list[Any]) -> list[dict[str, str]]:

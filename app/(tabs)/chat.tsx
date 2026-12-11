@@ -1,99 +1,47 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, Keyboard, Platform } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  Keyboard,
-  ActivityIndicator,
-  Platform,
-} from 'react-native';
-import Animated, {
-  FadeInUp,
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-} from 'react-native-reanimated';
-import { MaterialIcons } from '@expo/vector-icons';
-import { FadeInView } from '../../src/components/ui/FadeInView';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+  ChatCircleDotsIcon,
+  ClockCounterClockwiseIcon,
+  NotePencilIcon,
+  PaperPlaneRightIcon,
+} from 'phosphor-react-native';
 import { useTheme } from '../../src/contexts/ThemeContext';
 import { useAuth } from '../../src/contexts/AuthContext';
+import { FontFamily } from '../../src/constants/fonts';
 import {
   createChatSession,
-  getFoodLogsInRange,
-  getHydration,
+  getChatSession,
   getLatestChatSession,
   updateChatSessionMessages,
+  type ChatSession,
 } from '../../src/lib/db';
-import { chatWithUstad, ChatMessage } from '../../src/lib/ai';
-import { todayKey } from '../../src/lib/analytics';
+import { chatWithUstad, type ChatMessage } from '../../src/lib/ai';
+import { useCoachContext } from '../../src/hooks/useCoachContext';
+import {
+  Bubble,
+  ErrorBubble,
+  SuggestionChip,
+  TimeLabel,
+  TodayStrip,
+  TypingDots,
+  formatWhen,
+} from '../../src/components/chat/ChatParts';
 import type { Json } from '../../src/types/database';
 
+/** Stored in chat_sessions.messages. `at` is missing on chats saved before P2 Final. */
 interface Message {
   role: 'user' | 'assistant';
   text: string;
+  at?: string;
 }
 
-// Dynamic suggestion generator based on context
-const getDynamicSuggestions = (
-  timeOfDay: 'morning' | 'afternoon' | 'evening' | 'night',
-  remainingCalories?: number,
-  waterCount?: number,
-  goal?: string
-): string[] => {
-  const suggestions: string[] = [];
+type TimeOfDay = 'morning' | 'afternoon' | 'evening' | 'night';
 
-  // Time-based suggestions
-  if (timeOfDay === 'morning') {
-    suggestions.push("Nashta mein kya khana chahiye?");
-    suggestions.push("Best breakfast for weight loss?");
-  } else if (timeOfDay === 'afternoon') {
-    suggestions.push("Lunch ideas for today?");
-    suggestions.push("Office lunch kya healthy hai?");
-  } else if (timeOfDay === 'evening') {
-    suggestions.push("Light dinner suggestions?");
-    suggestions.push("Evening snack ideas");
-  } else {
-    suggestions.push("Late night cravings ko kaise handle karein?");
-    suggestions.push("Raat ko kya avoid karein?");
-  }
-
-  // Calorie-based suggestions
-  if (remainingCalories !== undefined) {
-    if (remainingCalories > 800) {
-      suggestions.push("Zyada protein wala khaana suggest karo");
-    } else if (remainingCalories > 400) {
-      suggestions.push("500 calories ke andar kya kha sakta hoon?");
-    } else if (remainingCalories > 0) {
-      suggestions.push("Light snack options batao");
-    } else {
-      suggestions.push("Kal ke liye meal plan banao");
-    }
-  }
-
-  // Water-based suggestions
-  if (waterCount !== undefined && waterCount < 4) {
-    suggestions.push("Pani peene ke fayde batao");
-  }
-
-  // Goal-based suggestions
-  if (goal === 'lose') {
-    suggestions.push("Weight loss tips for this week");
-  } else if (goal === 'build') {
-    suggestions.push("Muscle gain ke liye kya khaun?");
-  }
-
-  // Always add some general suggestions
-  suggestions.push("Biryani kitni calories hoti hai?");
-  suggestions.push("Desi food healthy kaise banayein?");
-
-  // Return random 4 suggestions
-  return suggestions.sort(() => Math.random() - 0.5).slice(0, 4);
-};
-
-const getTimeOfDay = (): 'morning' | 'afternoon' | 'evening' | 'night' => {
+const getTimeOfDay = (): TimeOfDay => {
   const hour = new Date().getHours();
   if (hour >= 5 && hour < 12) return 'morning';
   if (hour >= 12 && hour < 17) return 'afternoon';
@@ -101,36 +49,58 @@ const getTimeOfDay = (): 'morning' | 'afternoon' | 'evening' | 'night' => {
   return 'night';
 };
 
+/** Prompts that fit the moment: time of day, what is left, water, goal, meals. */
+function buildSuggestions(t: TimeOfDay, kcalLeft: number, water: number, goal: string | undefined, hasMeals: boolean) {
+  const s: string[] = [];
+  if (hasMeals) s.push('Aaj kya khaya maine?');
+  if (t === 'morning') s.push('Nashta mein kya khana chahiye?');
+  else if (t === 'afternoon') s.push('Office lunch kya healthy hai?');
+  else if (t === 'evening') s.push('Light dinner suggestions?');
+  else s.push('Late night cravings ko kaise handle karein?');
+  if (kcalLeft > 800) s.push('Zyada protein wala khaana suggest karo');
+  else if (kcalLeft > 300) s.push(`${Math.round(kcalLeft / 50) * 50} calories mein kya kha sakta hoon?`);
+  else if (kcalLeft > 0) s.push('Light snack options batao');
+  else s.push('Target cross ho gaya, ab kya karun?');
+  if (water < 4) s.push('Pani peene ke fayde batao');
+  if (goal === 'lose') s.push('Weight loss tips for this week');
+  else if (goal === 'build') s.push('Muscle gain ke liye kya khaun?');
+  s.push('Biryani kitni calories hoti hai?');
+  s.push('Paratha ki jagah kya khaun?');
+  return s;
+}
+
+const INPUT_BOTTOM = 100; // clears the floating tab bar
+const INPUT_HEIGHT = 56;
+
 export default function ChatScreen() {
-  const { colors, accent, theme } = useTheme();
-  const { user, profile } = useAuth();
+  const { colors, accent, accentDeep } = useTheme();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ session?: string }>();
   const scrollRef = useRef<ScrollView>(null);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [isTyping, setIsTyping] = useState(false);
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
-  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [failedText, setFailedText] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const coach = useCoachContext();
+  const ctx = coach.context;
 
   // The input is absolutely positioned (to clear the floating tab bar), so
-  // KeyboardAvoidingView can't shift it. Track the keyboard height ourselves
-  // and animate the input's `bottom`. ponytail: one shared value holds the
-  // actual bottom (100 closed / keyboardHeight+12 open) so it animates both
-  // ways with no jump.
-  const inputBottom = useSharedValue(100);
+  // KeyboardAvoidingView can't shift it: track the keyboard ourselves.
+  const inputBottom = useSharedValue(INPUT_BOTTOM);
   const inputBarStyle = useAnimatedStyle(() => ({ bottom: inputBottom.value }));
-
   useEffect(() => {
-    // iOS fires Will* before the keyboard animates (smooth ride-along);
-    // Android only fires Did*.
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const show = Keyboard.addListener(showEvent, (e) => {
       inputBottom.value = withTiming(e.endCoordinates.height + 12, { duration: 220 });
-      scrollRef.current?.scrollToEnd({ animated: true });
+      setKeyboardHeight(e.endCoordinates.height);
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 250);
     });
     const hide = Keyboard.addListener(hideEvent, () => {
-      inputBottom.value = withTiming(100, { duration: 220 });
+      inputBottom.value = withTiming(INPUT_BOTTOM, { duration: 220 });
+      setKeyboardHeight(0);
     });
     return () => {
       show.remove();
@@ -138,353 +108,221 @@ export default function ChatScreen() {
     };
   }, [inputBottom]);
 
-  // Fetch today's stats for context (local calendar day, not UTC)
-  const today = todayKey();
-  const { data: todayStats } = useQuery({
-    queryKey: ['todayStats', user?.id, today],
-    queryFn: async () => {
+  // A past chat when opened from the Past chats screen, else the newest one.
+  const sessionKey = ['chatSession', user?.id, params.session ?? 'latest'];
+  const { data: session } = useQuery({
+    queryKey: sessionKey,
+    queryFn: async (): Promise<ChatSession | null> => {
       if (!user) return null;
-
-      const [logs, hydration] = await Promise.all([
-        getFoodLogsInRange(user.id, today),
-        getHydration(user.id, today),
-      ]);
-
-      const totalCalories = logs.reduce((sum, log) => sum + log.calories, 0);
-      const totalProtein = logs.reduce((sum, log) => sum + (log.protein || 0), 0);
-      const totalCarbs = logs.reduce((sum, log) => sum + (log.carbs || 0), 0);
-      const totalFat = logs.reduce((sum, log) => sum + (log.fat || 0), 0);
-      const targetCalories = profile?.daily_target_kcal || 2000;
-
-      return {
-        remainingCalories: targetCalories - totalCalories,
-        todaysMacros: { protein: totalProtein, carbs: totalCarbs, fat: totalFat },
-        waterCount: hydration?.count || 0,
-      };
+      const found = params.session
+        ? await getChatSession(user.id, params.session)
+        : await getLatestChatSession(user.id);
+      return found ?? (await createChatSession(user.id));
     },
     enabled: !!user,
   });
 
-  // Fetch or create chat session (latest non-expired one, else a fresh one)
-  const { data: session, isLoading } = useQuery({
-    queryKey: ['chatSession', user?.id],
-    queryFn: async () => {
-      if (!user) return null;
-      const existing = await getLatestChatSession(user.id);
-      return existing ?? (await createChatSession(user.id));
-    },
-    enabled: !!user,
-  });
-
+  // Load messages only when a different session is opened, so a background
+  // refetch can never overwrite a reply that is still arriving.
   useEffect(() => {
-    if (session?.messages) {
-      // The messages field is stored as Json; it always round-trips the
-      // Message[] shape written below, so the narrowing is safe at runtime.
-      const stored = session.messages as unknown as Message[];
-      setMessages(stored);
-      // Convert to the ChatMessage history format sent to /ai/chat
-      const history: ChatMessage[] = stored.map(msg => ({
-        role: msg.role === 'user' ? 'user' : 'model',
-        parts: [{ text: msg.text }],
-      }));
-      setChatHistory(history);
-    }
-  }, [session]);
+    if (!session) return;
+    setMessages(((session.messages as unknown as Message[]) || []).filter((m) => m?.text));
+    setFailedText(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.id]);
 
-  // Generate dynamic suggestions based on context
-  useEffect(() => {
-    const newSuggestions = getDynamicSuggestions(
+  const lastRole = messages[messages.length - 1]?.role;
+  const asked = useMemo(
+    () => new Set(messages.filter((m) => m.role === 'user').map((m) => m.text.toLowerCase())),
+    [messages],
+  );
+  // Reshuffle only when the conversation moves on, not on every render.
+  const suggestions = useMemo(() => {
+    const all = buildSuggestions(
       getTimeOfDay(),
-      todayStats?.remainingCalories,
-      todayStats?.waterCount,
-      profile?.goal_type || undefined
-    );
-    setSuggestions(newSuggestions);
-  }, [todayStats, profile?.goal_type]);
+      ctx.remainingCalories ?? 0,
+      ctx.waterCount ?? 0,
+      ctx.goal,
+      !!ctx.meals?.length,
+    ).filter((s) => !asked.has(s.toLowerCase()));
+    const [first, ...rest] = all;
+    return first ? [first, ...rest.sort(() => Math.random() - 0.5)] : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length, coach.ready]);
 
-  // Handle suggestion tap
-  const handleSuggestionTap = (suggestion: string) => {
-    setInput(suggestion);
-    sendMessage.mutate(suggestion);
+  const persist = async (finalMessages: Message[]) => {
+    if (!session || !user) return;
+    try {
+      await updateChatSessionMessages(user.id, session.id, finalMessages as unknown as Json);
+      queryClient.setQueryData(sessionKey, { ...session, messages: finalMessages as unknown as Json });
+      queryClient.invalidateQueries({ queryKey: ['chatSessions', user.id] });
+    } catch (persistError) {
+      console.warn('[chat] failed to persist session:', persistError);
+    }
   };
 
-  // Ustad runs on the backend (Claude). Replies come back as 1-3 short bubbles.
-  const generateResponse = async (userMessage: string): Promise<string[]> => {
-    const replies = await chatWithUstad(
-      userMessage,
-      {
-        userName: profile?.display_name || undefined,
-        remainingCalories: todayStats?.remainingCalories,
-        todaysMacros: todayStats?.todaysMacros,
-        goal: profile?.goal_type || undefined,
-        waterCount: todayStats?.waterCount,
-      },
-      chatHistory
-    );
+  const send = async (text: string, retry = false) => {
+    if (isTyping) return;
+    // On retry the user's message is already on screen.
+    const base: Message[] = retry ? messages : [...messages, { role: 'user', text, at: new Date().toISOString() }];
+    const history: ChatMessage[] = base.slice(0, -1).map((m) => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }],
+    }));
+    setMessages(base);
+    setInput('');
+    setFailedText(null);
+    setIsTyping(true);
 
-    // Update chat history for context in future messages
-    setChatHistory(prev => [
-      ...prev,
-      { role: 'user', parts: [{ text: userMessage }] },
-      ...replies.map((text) => ({ role: 'model' as const, parts: [{ text }] })),
-    ]);
-
-    return replies;
+    let finalMessages = base;
+    try {
+      const replies = await chatWithUstad(text, ctx, history);
+      // Drop the bubbles in one at a time, like someone texting back.
+      for (let i = 0; i < replies.length; i++) {
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, 900));
+        finalMessages = [...finalMessages, { role: 'assistant', text: replies[i], at: new Date().toISOString() }];
+        setMessages(finalMessages);
+      }
+    } catch (error) {
+      console.warn('[chat] Ustad request failed:', error);
+      setFailedText(text);
+      return; // nothing to save: the error is not part of the conversation
+    } finally {
+      setIsTyping(false);
+    }
+    await persist(finalMessages);
   };
-
-  const sendMessage = useMutation({
-    mutationFn: async (text: string) => {
-      const userMessage: Message = { role: 'user', text };
-      const newMessages = [...messages, userMessage];
-      setMessages(newMessages);
-      setInput('');
-      setIsTyping(true);
-
-      let finalMessages: Message[] = newMessages;
-      try {
-        const replies = await generateResponse(text);
-        // Drop the bubbles in one at a time, like someone texting back.
-        // Show the reply before persisting — a failed save must not eat it
-        // or leave the typing indicator spinning.
-        for (let i = 0; i < replies.length; i++) {
-          if (i > 0) await new Promise((resolve) => setTimeout(resolve, 900));
-          finalMessages = [...finalMessages, { role: 'assistant', text: replies[i] }];
-          setMessages(finalMessages);
-        }
-      } finally {
-        setIsTyping(false);
-      }
-
-      // Persist (best-effort; the reply is already on screen)
-      if (session && user) {
-        try {
-          await updateChatSessionMessages(user.id, session.id, finalMessages as unknown as Json);
-        } catch (persistError) {
-          console.warn('[chat] failed to persist session:', persistError);
-        }
-      }
-
-      return finalMessages;
-    },
-  });
 
   const handleSend = () => {
-    if (input.trim() && !sendMessage.isPending) {
-      sendMessage.mutate(input.trim());
-    }
+    const text = input.trim();
+    if (text && !isTyping) send(text);
   };
 
   const handleNewChat = async () => {
-    if (!user) return;
+    if (!user || isTyping) return;
     try {
-      await createChatSession(user.id);
-      setMessages([]);
-      setChatHistory([]);
-      queryClient.invalidateQueries({ queryKey: ['chatSession', user.id] });
+      const fresh = await createChatSession(user.id);
+      queryClient.setQueryData(['chatSession', user.id, fresh.id], fresh);
+      router.setParams({ session: fresh.id });
     } catch (error) {
       console.warn('[chat] failed to start a new session:', error);
     }
   };
 
+  const openHistory = () =>
+    router.push({ pathname: '/(tabs)/chat-history', params: session ? { current: session.id } : {} });
+
+  const iconButton = {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    backgroundColor: colors.surface.secondary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    boxShadow: `0 4px 14px ${accent}22`,
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface.primary }}>
       {/* Header */}
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          paddingHorizontal: 20,
-          paddingTop: 60,
-          paddingBottom: 16,
-          borderBottomWidth: 1,
-          borderBottomColor: colors.surface.tertiary,
-        }}
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: accent + '20',
-              justifyContent: 'center',
-              alignItems: 'center',
-              marginRight: 12,
-            }}
-          >
-            <MaterialIcons name="smart-toy" size={24} color={accent} />
-          </View>
-          <View>
-            <Text
-              style={{
-                fontFamily: 'PlusJakartaSans_600SemiBold',
-                fontSize: 18,
-                color: colors.text.primary,
-              }}
-            >
-              Ustad
-            </Text>
-            <Text
-              style={{
-                fontFamily: 'PlusJakartaSans_400Regular',
-                fontSize: 12,
-                color: colors.text.tertiary,
-              }}
-            >
-              Your nutrition coach
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 58, paddingBottom: 12 }}>
+        <View
+          style={{
+            width: 46,
+            height: 46,
+            borderRadius: 16,
+            backgroundColor: '#DDF3E7',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: `0 0 18px ${accent}80`,
+          }}
+        >
+          <ChatCircleDotsIcon size={26} color={accentDeep} weight="duotone" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontFamily: FontFamily.instrumentSerif, fontSize: 30, lineHeight: 33, color: colors.text.primary }}>
+            Ustad
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accent, boxShadow: `0 0 8px 2px ${accent}CC` }} />
+            <Text style={{ fontFamily: FontFamily.geistRegular, fontSize: 12, color: colors.text.tertiary }}>
+              Knows your day
             </Text>
           </View>
         </View>
-        <TouchableOpacity
-          onPress={handleNewChat}
-          style={{
-            padding: 8,
-          }}
-        >
-          <MaterialIcons name="add-comment" size={24} color={colors.text.secondary} />
+        <TouchableOpacity onPress={openHistory} style={iconButton} accessibilityRole="button" accessibilityLabel="Past chats">
+          <ClockCounterClockwiseIcon size={21} color={colors.text.secondary} />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={handleNewChat} style={iconButton} accessibilityRole="button" accessibilityLabel="New chat">
+          <NotePencilIcon size={21} color={colors.text.secondary} />
         </TouchableOpacity>
       </View>
 
-      {/* Messages */}
+      <View style={{ paddingHorizontal: 20, paddingBottom: 6 }}>
+        <TodayStrip
+          kcalLeft={ctx.remainingCalories ?? 0}
+          protein={ctx.todaysMacros?.protein ?? 0}
+          water={ctx.waterCount ?? 0}
+          steps={coach.steps}
+        />
+      </View>
+
       <ScrollView
         ref={scrollRef}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{
           paddingHorizontal: 20,
-          paddingVertical: 16,
-          paddingBottom: 100,
+          paddingTop: 14,
+          paddingBottom: (keyboardHeight ? keyboardHeight + 12 : INPUT_BOTTOM) + INPUT_HEIGHT + 20,
         }}
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
       >
-        {messages.length === 0 && (
-          <View style={{ alignItems: 'center', marginTop: 24 }}>
-            <View
-              style={{
-                width: 100,
-                height: 100,
-                borderRadius: 50,
-                backgroundColor: accent + '20',
-                justifyContent: 'center',
-                alignItems: 'center',
-                marginBottom: 20,
-              }}
-            >
-              <MaterialIcons name="chat" size={48} color={accent} />
-            </View>
-            <Text
-              style={{
-                fontFamily: 'PlusJakartaSans_700Bold',
-                fontSize: 24,
-                color: colors.text.primary,
-                marginBottom: 8,
-              }}
-            >
+        {messages.length === 0 && !isTyping && (
+          <View style={{ alignItems: 'center', paddingTop: 22 }}>
+            <Text style={{ fontFamily: FontFamily.instrumentSerif, fontSize: 32, lineHeight: 36, color: colors.text.primary }}>
               Chat with Ustad
             </Text>
             <Text
               style={{
-                fontFamily: 'PlusJakartaSans_500Medium',
-                fontSize: 16,
+                fontFamily: FontFamily.geistRegular,
+                fontSize: 15,
+                lineHeight: 22,
                 color: colors.text.secondary,
                 textAlign: 'center',
-                paddingHorizontal: 32,
-                lineHeight: 24,
+                marginTop: 8,
+                paddingHorizontal: 16,
               }}
             >
-              Ask about calories, nutrition, Pakistani food, or get personalized advice!
+              Ask about calories, desi food swaps, or what to eat next. Ustad sees today's meals, water and activity.
             </Text>
-
-            {/* Dynamic Suggestions */}
-            <View style={{ marginTop: 32, width: '100%' }}>
-              <Text
-                style={{
-                  fontFamily: 'PlusJakartaSans_600SemiBold',
-                  fontSize: 14,
-                  color: colors.text.tertiary,
-                  marginBottom: 12,
-                  textAlign: 'center',
-                }}
-              >
-                Try asking
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
-                {suggestions.map((suggestion, index) => (
-                  <FadeInView key={index} delay={index * 70} direction="up" distance={12}>
-                    <TouchableOpacity
-                      onPress={() => handleSuggestionTap(suggestion)}
-                      style={{
-                        backgroundColor: colors.surface.secondary,
-                        borderRadius: 20,
-                        paddingHorizontal: 16,
-                        paddingVertical: 12,
-                        borderWidth: 1,
-                        borderColor: theme === 'light' ? colors.border : colors.surface.tertiary,
-                        ...(theme === 'light' ? {
-                          shadowColor: '#000',
-                          shadowOffset: { width: 0, height: 1 },
-                          shadowOpacity: 0.04,
-                          shadowRadius: 4,
-                          elevation: 1,
-                        } : {}),
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontFamily: 'PlusJakartaSans_500Medium',
-                          fontSize: 14,
-                          color: colors.text.primary,
-                        }}
-                      >
-                        {suggestion}
-                      </Text>
-                    </TouchableOpacity>
-                  </FadeInView>
-                ))}
-              </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10, marginTop: 24 }}>
+              {suggestions.slice(0, 4).map((s, i) => (
+                <SuggestionChip key={s} text={s} delay={i * 70} onPress={() => send(s)} />
+              ))}
             </View>
           </View>
         )}
 
-        {messages.map((message, index) => (
-          <Animated.View
-            key={index}
-            entering={FadeInUp.duration(300)}
-            style={{
-              alignSelf: message.role === 'user' ? 'flex-end' : 'flex-start',
-              backgroundColor:
-                message.role === 'user' ? accent : colors.surface.secondary,
-              borderRadius: 16,
-              borderBottomRightRadius: message.role === 'user' ? 4 : 16,
-              borderBottomLeftRadius: message.role === 'user' ? 16 : 4,
-              padding: 14,
-              marginBottom: 12,
-              maxWidth: '80%',
-            }}
-          >
-            <Text
-              style={{
-                fontFamily: 'PlusJakartaSans_400Regular',
-                fontSize: 15,
-                color: message.role === 'user' ? '#fff' : colors.text.primary,
-                lineHeight: 22,
-              }}
-            >
-              {message.text}
-            </Text>
-          </Animated.View>
-        ))}
+        {messages.map((m, i) => {
+          const prev = messages[i - 1];
+          const showTime =
+            !!m.at && (!prev?.at || new Date(m.at).getTime() - new Date(prev.at).getTime() > 60 * 60 * 1000);
+          return (
+            <React.Fragment key={i}>
+              {showTime && <TimeLabel text={formatWhen(m.at!)} />}
+              <Bubble role={m.role} text={m.text} />
+            </React.Fragment>
+          );
+        })}
 
-        {isTyping && (
-          <View
-            style={{
-              alignSelf: 'flex-start',
-              backgroundColor: colors.surface.secondary,
-              borderRadius: 16,
-              padding: 14,
-              marginBottom: 12,
-            }}
-          >
-            <ActivityIndicator size="small" color={accent} />
+        {isTyping && <TypingDots />}
+        {failedText && !isTyping && <ErrorBubble onRetry={() => send(failedText, true)} />}
+
+        {lastRole === 'assistant' && !isTyping && !failedText && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+            {suggestions.slice(0, 2).map((s, i) => (
+              <SuggestionChip key={s} text={s} delay={150 + i * 80} onPress={() => send(s)} />
+            ))}
           </View>
         )}
       </ScrollView>
@@ -496,21 +334,14 @@ export default function ChatScreen() {
             position: 'absolute',
             left: 20,
             right: 20,
+            height: INPUT_HEIGHT,
             flexDirection: 'row',
             alignItems: 'center',
             backgroundColor: colors.surface.secondary,
-            borderRadius: 24,
-            paddingHorizontal: 16,
-            paddingVertical: 8,
-            borderWidth: theme === 'light' ? 1 : 0,
-            borderColor: theme === 'light' ? colors.border : 'transparent',
-            ...(theme === 'light' ? {
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 2 },
-              shadowOpacity: 0.06,
-              shadowRadius: 8,
-              elevation: 3,
-            } : {}),
+            borderRadius: 999,
+            paddingLeft: 20,
+            paddingRight: 8,
+            boxShadow: `0 10px 28px ${accent}40`,
           },
           inputBarStyle,
         ]}
@@ -518,34 +349,29 @@ export default function ChatScreen() {
         <TextInput
           value={input}
           onChangeText={setInput}
-          placeholder="Ask Ustad anything..."
+          placeholder="Ask Ustad anything"
           placeholderTextColor={colors.text.tertiary}
-          style={{
-            flex: 1,
-            fontFamily: 'PlusJakartaSans_400Regular',
-            fontSize: 16,
-            color: colors.text.primary,
-            paddingVertical: 8,
-          }}
+          style={{ flex: 1, fontFamily: FontFamily.geistRegular, fontSize: 16, color: colors.text.primary, paddingVertical: 8 }}
           onSubmitEditing={handleSend}
+          returnKeyType="send"
+          maxLength={1000}
         />
         <TouchableOpacity
           onPress={handleSend}
-          disabled={!input.trim() || sendMessage.isPending}
+          disabled={!input.trim() || isTyping}
+          accessibilityRole="button"
+          accessibilityLabel="Send"
           style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
+            width: 42,
+            height: 42,
+            borderRadius: 21,
             backgroundColor: input.trim() ? accent : colors.surface.tertiary,
-            justifyContent: 'center',
             alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: input.trim() ? `0 0 16px ${accent}B3` : undefined,
           }}
         >
-          <MaterialIcons
-            name="send"
-            size={20}
-            color={input.trim() ? '#fff' : colors.text.tertiary}
-          />
+          <PaperPlaneRightIcon size={20} color={input.trim() ? '#FFFFFF' : colors.text.tertiary} weight="fill" />
         </TouchableOpacity>
       </Animated.View>
     </View>

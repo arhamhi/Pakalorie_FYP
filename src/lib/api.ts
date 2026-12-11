@@ -7,6 +7,7 @@
 // scan screen falls back to `/ai/identify` (src/lib/ai.ts), also on the backend.
 // No AI key lives in the app.
 
+import { Platform } from 'react-native';
 import type { FoodIdentificationResult } from './ai';
 import { DEFAULT_RECOGNITION_ENGINE, type RecognitionEngine } from './preferences';
 
@@ -263,12 +264,18 @@ export async function recognizeFood(
   engine: RecognitionEngine = DEFAULT_RECOGNITION_ENGINE,
 ): Promise<RecognizeData> {
   const form = new FormData();
-  form.append('image', {
-    uri: imageUri,
-    name: `scan.${inferMimeType(imageUri).split('/')[1]}`,
-    type: inferMimeType(imageUri),
-    // RN's FormData file part is not typed like the DOM's.
-  } as unknown as Blob);
+  if (Platform.OS === 'web') {
+    // Browsers need a real Blob; the {uri,name,type} part below is React Native only.
+    const blob = await (await fetch(imageUri)).blob();
+    form.append('image', blob, `scan.${(blob.type || 'image/jpeg').split('/')[1] || 'jpg'}`);
+  } else {
+    form.append('image', {
+      uri: imageUri,
+      name: `scan.${inferMimeType(imageUri).split('/')[1]}`,
+      type: inferMimeType(imageUri),
+      // RN's FormData file part is not typed like the DOM's.
+    } as unknown as Blob);
+  }
   form.append('engine', engine);
 
   const response = await fetchWithTimeout(
